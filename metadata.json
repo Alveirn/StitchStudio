@@ -1,0 +1,6 @@
+{
+  "name": "StitchStudio",
+  "description": "Профессиональный редактор и конвертер изображений высокого разрешения в схемы для вышивания крестиком с подбором нитей по CIEDE2000 и экспортом в OXS, BMP и PDF.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
