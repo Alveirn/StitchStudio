@@ -95,7 +95,7 @@ export interface ImageAdjustments {
 export interface ConversionSettings {
   width: number;
   height: number;
-  fabricCount: number; // 11, 14, 16, 18, 20, 25, 28, 32
+  fabricCount: number; // 9, 11, 14, 16, 18, 20, 25, 28, 32
   fabricType: 'Aida' | 'Evenweave';
   mode: ConversionMode;
   resizeAlgorithm: ResizeAlgorithm;
@@ -153,6 +153,7 @@ export interface CanvasCountOption {
 }
 
 export const CANVAS_COUNT_OPTIONS: CanvasCountOption[] = [
+  { count: 9, type: 'Aida', label: 'Aida 9', stitchesPerInch: 9 },
   { count: 11, type: 'Aida', label: 'Aida 11', stitchesPerInch: 11 },
   { count: 14, type: 'Aida', label: 'Aida 14', stitchesPerInch: 14 },
   { count: 16, type: 'Aida', label: 'Aida 16', stitchesPerInch: 16 },

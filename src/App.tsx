@@ -44,10 +44,12 @@ import { DEMO_IMAGES, ImageImportModal } from './components/ImageImportModal';
 import {
   AutoBackstitchModal,
   DeleteColorModal,
+  HotkeysModal,
   MergeColorModal,
   SymbolPickerModal,
   ThreadCatalogModal,
 } from './components/Modals';
+import { HotkeysMap, eventToHotkey, loadHotkeys, saveHotkeys } from './utils/hotkeys';
 
 const MAX_HISTORY = 60;
 
@@ -210,6 +212,8 @@ export default function App() {
   const [mergeSourceId, setMergeSourceId] = useState<number | null>(null);
   const [deleteTargetId, setDeleteTargetId] = useState<number | null>(null);
   const [autoBsOpen, setAutoBsOpen] = useState(false);
+  const [hotkeysOpen, setHotkeysOpen] = useState(false);
+  const [hotkeys, setHotkeys] = useState<HotkeysMap>(() => loadHotkeys());
 
   const toastTimerRef = useRef<number | null>(null);
   const autosaveTimerRef = useRef<number | null>(null);
@@ -228,6 +232,10 @@ export default function App() {
     else root.classList.remove('dark');
     saveThemePreference(theme);
   }, [theme]);
+
+  useEffect(() => {
+    saveHotkeys(hotkeys);
+  }, [hotkeys]);
 
   useEffect(() => {
     try {
@@ -403,60 +411,104 @@ export default function App() {
     });
   }, []);
 
-  // Keyboard shortcuts
+  // Keyboard shortcuts (configurable & layout-independent via event.code)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) {
+      if (hotkeysOpen) return;
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      ) {
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ' && !e.shiftKey) {
         e.preventDefault();
         handleUndo();
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        (e.code === 'KeyY' || (e.shiftKey && e.code === 'KeyZ'))
+      ) {
         e.preventDefault();
         handleRedo();
         return;
       }
-      switch (e.key.toLowerCase()) {
-        case 'b':
-          setActiveTool('full');
-          break;
-        case 'h':
-          setActiveTool('half');
-          break;
-        case 'l':
-          setActiveTool('backstitch');
-          break;
-        case 'k':
-          setActiveTool('knot');
-          break;
-        case 'g':
-          setActiveTool('fill');
-          break;
-        case 'i':
-          setActiveTool('eyedropper');
-          break;
-        case 'r':
-          setActiveTool('replace');
-          break;
-        case 'e':
-          setActiveTool('eraser');
-          break;
-        case '[':
-          if (activeTool === 'eraser') setEraserSize((s) => Math.max(1, s - 1));
-          else setBrushSize((s) => Math.max(1, s - 1));
-          break;
-        case ']':
-          if (activeTool === 'eraser') setEraserSize((s) => Math.min(15, s + 1));
-          else setBrushSize((s) => Math.min(15, s + 1));
-          break;
+
+      if (importOpen) return;
+
+      const combo = eventToHotkey(e);
+      if (!combo) return;
+
+      if (hotkeys.toolPan && combo === hotkeys.toolPan) {
+        e.preventDefault();
+        setActiveTool('pan');
+      } else if (hotkeys.toolFull && combo === hotkeys.toolFull) {
+        e.preventDefault();
+        setActiveTool('full');
+      } else if (hotkeys.toolHalf && combo === hotkeys.toolHalf) {
+        e.preventDefault();
+        setActiveTool('half');
+      } else if (hotkeys.toolBackstitch && combo === hotkeys.toolBackstitch) {
+        e.preventDefault();
+        setActiveTool('backstitch');
+      } else if (hotkeys.toolKnot && combo === hotkeys.toolKnot) {
+        e.preventDefault();
+        setActiveTool('knot');
+      } else if (hotkeys.toolFill && combo === hotkeys.toolFill) {
+        e.preventDefault();
+        setActiveTool('fill');
+      } else if (hotkeys.toolEyedropper && combo === hotkeys.toolEyedropper) {
+        e.preventDefault();
+        setActiveTool('eyedropper');
+      } else if (hotkeys.toolReplace && combo === hotkeys.toolReplace) {
+        e.preventDefault();
+        setActiveTool('replace');
+      } else if (hotkeys.toolEraser && combo === hotkeys.toolEraser) {
+        e.preventDefault();
+        setActiveTool('eraser');
+      } else if (hotkeys.toggleUnderlay && combo === hotkeys.toggleUnderlay) {
+        e.preventDefault();
+        if (!project.sourceImageDataUrl) {
+          showToast('Подложка доступна после загрузки изображения');
+          return;
+        }
+        setLayers((l) => {
+          const next = !l.underlay;
+          return { ...l, underlay: next };
+        });
+      } else if (hotkeys.toggleHighlight && combo === hotkeys.toggleHighlight) {
+        e.preventDefault();
+        setHighlightSelectedColor((h) => !h);
+      } else if (hotkeys.toggleGrid && combo === hotkeys.toggleGrid) {
+        e.preventDefault();
+        setLayers((l) => ({ ...l, grid: !l.grid }));
+      } else if (hotkeys.toggleBottomPalette && combo === hotkeys.toggleBottomPalette) {
+        e.preventDefault();
+        setBottomPaletteOpen((v) => !v);
+      } else if (hotkeys.brushSmaller && combo === hotkeys.brushSmaller) {
+        e.preventDefault();
+        if (activeTool === 'eraser') setEraserSize((s) => Math.max(1, s - 1));
+        else setBrushSize((s) => Math.max(1, s - 1));
+      } else if (hotkeys.brushLarger && combo === hotkeys.brushLarger) {
+        e.preventDefault();
+        if (activeTool === 'eraser') setEraserSize((s) => Math.min(15, s + 1));
+        else setBrushSize((s) => Math.min(15, s + 1));
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [handleUndo, handleRedo, activeTool]);
+  }, [
+    handleUndo,
+    handleRedo,
+    activeTool,
+    hotkeys,
+    hotkeysOpen,
+    importOpen,
+    project.sourceImageDataUrl,
+    showToast,
+  ]);
 
   // Usage stats & totals
   const stats = useMemo(() => computeProjectStats(project), [project]);
@@ -1016,6 +1068,7 @@ export default function App() {
         onImportProjectJSON={handleImportProjectJSON}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        onOpenHotkeys={() => setHotkeysOpen(true)}
         isExportingPDF={isExportingPDF}
       />
 
@@ -1076,6 +1129,7 @@ export default function App() {
           onClearAllBackstitch={handleClearAllBackstitch}
           onClearAllKnots={handleClearAllKnots}
           onCleanupConfetti={handleCleanupConfettiAction}
+          hotkeys={hotkeys}
         />
 
         {/* Central Canvas Viewport */}
@@ -1336,6 +1390,13 @@ export default function App() {
         hasSourceImage={Boolean(project.sourceImageDataUrl)}
         onClose={() => setAutoBsOpen(false)}
         onGenerate={handleAutoBackstitch}
+      />
+
+      <HotkeysModal
+        isOpen={hotkeysOpen}
+        hotkeys={hotkeys}
+        onChangeHotkeys={setHotkeys}
+        onClose={() => setHotkeysOpen(false)}
       />
     </div>
   );

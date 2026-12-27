@@ -9,6 +9,7 @@ import {
   FolderOpen,
   Grid,
   ImagePlus,
+  Keyboard,
   Layers,
   Moon,
   Redo2,
@@ -37,6 +38,7 @@ interface TopBarProps {
   onImportProjectJSON: (file: File) => void;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
+  onOpenHotkeys: () => void;
   isExportingPDF: boolean;
 }
 
@@ -67,6 +69,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onImportProjectJSON,
   theme,
   onToggleTheme,
+  onOpenHotkeys,
   isExportingPDF,
 }) => {
   const [exportOpen, setExportOpen] = useState(false);
@@ -309,6 +312,15 @@ export const TopBar: React.FC<TopBarProps> = ({
             }}
           />
         </div>
+
+        <button
+          onClick={onOpenHotkeys}
+          title="Настройка горячих клавиш"
+          aria-label="Настройка горячих клавиш"
+          className="p-1.5 rounded-md border border-[#DDE1E6] dark:border-[#262D38] bg-white dark:bg-[#161B22] hover:bg-slate-50 dark:hover:bg-[#1E2530] text-slate-700 dark:text-slate-200 shrink-0"
+        >
+          <Keyboard className="w-3.5 h-3.5" />
+        </button>
 
         <button
           onClick={onToggleTheme}

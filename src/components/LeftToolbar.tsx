@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { BrushShape, EraserMode, ToolType } from '../types';
+import { HotkeyActionId, HotkeysMap, formatHotkey } from '../utils/hotkeys';
 
 interface LeftToolbarProps {
   activeTool: ToolType;
@@ -50,6 +51,7 @@ interface LeftToolbarProps {
   onClearAllBackstitch: () => void;
   onClearAllKnots: () => void;
   onCleanupConfetti: () => void;
+  hotkeys: HotkeysMap;
 }
 
 const BRUSH_PRESETS = [1, 2, 3, 4, 5];
@@ -139,16 +141,16 @@ const BrushControls: React.FC<BrushControlsProps> = ({
   </div>
 );
 
-const TOOLS: { id: ToolType; label: string; shortcut: string; icon: React.ReactNode }[] = [
-  { id: 'pan', label: 'Перемещение холста', shortcut: 'Пробел', icon: <Hand className="w-4 h-4" /> },
-  { id: 'full', label: 'Полный крест', shortcut: 'B', icon: <X className="w-4 h-4 stroke-[2.6]" /> },
-  { id: 'half', label: 'Полукрест', shortcut: 'H', icon: <Slash className="w-4 h-4" /> },
-  { id: 'backstitch', label: 'Бэкстич (нить)', shortcut: 'L', icon: <PenTool className="w-4 h-4" /> },
-  { id: 'knot', label: 'Французский узелок', shortcut: 'K', icon: <CircleDot className="w-4 h-4" /> },
-  { id: 'fill', label: 'Заливка', shortcut: 'G', icon: <PaintBucket className="w-4 h-4" /> },
-  { id: 'eyedropper', label: 'Пипетка', shortcut: 'I', icon: <Pipette className="w-4 h-4" /> },
-  { id: 'replace', label: 'Замена цвета по всей схеме', shortcut: 'R', icon: <Replace className="w-4 h-4" /> },
-  { id: 'eraser', label: 'Ластик', shortcut: 'E', icon: <Eraser className="w-4 h-4" /> },
+const TOOLS: { id: ToolType; label: string; actionId: HotkeyActionId; icon: React.ReactNode }[] = [
+  { id: 'pan', label: 'Перемещение холста', actionId: 'toolPan', icon: <Hand className="w-4 h-4" /> },
+  { id: 'full', label: 'Полный крест', actionId: 'toolFull', icon: <X className="w-4 h-4 stroke-[2.6]" /> },
+  { id: 'half', label: 'Полукрест', actionId: 'toolHalf', icon: <Slash className="w-4 h-4" /> },
+  { id: 'backstitch', label: 'Бэкстич (нить)', actionId: 'toolBackstitch', icon: <PenTool className="w-4 h-4" /> },
+  { id: 'knot', label: 'Французский узелок', actionId: 'toolKnot', icon: <CircleDot className="w-4 h-4" /> },
+  { id: 'fill', label: 'Заливка', actionId: 'toolFill', icon: <PaintBucket className="w-4 h-4" /> },
+  { id: 'eyedropper', label: 'Пипетка', actionId: 'toolEyedropper', icon: <Pipette className="w-4 h-4" /> },
+  { id: 'replace', label: 'Замена цвета по всей схеме', actionId: 'toolReplace', icon: <Replace className="w-4 h-4" /> },
+  { id: 'eraser', label: 'Ластик', actionId: 'toolEraser', icon: <Eraser className="w-4 h-4" /> },
 ];
 
 export const LeftToolbar: React.FC<LeftToolbarProps> = ({
@@ -182,6 +184,7 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
   onClearAllBackstitch,
   onClearAllKnots,
   onCleanupConfetti,
+  hotkeys,
 }) => {
   return (
     <aside className="w-14 xl:w-[196px] shrink-0 flex flex-col bg-white dark:bg-[#161B22] border-r border-[#DDE1E6] dark:border-[#262D38] overflow-y-auto select-none">
@@ -192,19 +195,28 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
         </div>
         {TOOLS.map((t) => {
           const active = activeTool === t.id;
+          const hk = hotkeys[t.actionId];
+          const hkLabel = hk ? formatHotkey(hk) : '';
           return (
             <button
               key={t.id}
               onClick={() => onSelectTool(t.id)}
-              title={`${t.label} (${t.shortcut})`}
-              className={`flex items-center justify-center xl:justify-start gap-2.5 px-2.5 py-2 rounded-md text-xs font-medium transition-colors ${
+              title={hkLabel ? `${t.label} (${hkLabel})` : t.label}
+              className={`flex items-center justify-center xl:justify-between gap-2 px-2.5 py-2 rounded-md text-xs font-medium transition-colors ${
                 active
                   ? 'bg-[#0F766E]/12 dark:bg-[#14B8A6]/18 text-[#0F766E] dark:text-[#2DD4BF]'
                   : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1E2530]'
               }`}
             >
-              <span className="shrink-0">{t.icon}</span>
-              <span className="hidden xl:inline truncate">{t.label}</span>
+              <span className="flex items-center gap-2.5 min-w-0">
+                <span className="shrink-0">{t.icon}</span>
+                <span className="hidden xl:inline truncate">{t.label}</span>
+              </span>
+              {hkLabel && (
+                <span className="hidden xl:inline text-[10px] font-mono opacity-45 shrink-0">
+                  {hkLabel}
+                </span>
+              )}
             </button>
           );
         })}
@@ -399,29 +411,51 @@ export const LeftToolbar: React.FC<LeftToolbarProps> = ({
 
         <button
           onClick={onToggleHighlight}
-          title="Подсветка выбранного цвета"
-          className={`flex items-center justify-center xl:justify-start gap-2 px-2.5 py-2 rounded-md text-xs font-medium transition-colors ${
+          title={
+            hotkeys.toggleHighlight
+              ? `Подсветка выбранного цвета (${formatHotkey(hotkeys.toggleHighlight)})`
+              : 'Подсветка выбранного цвета'
+          }
+          className={`flex items-center justify-center xl:justify-between gap-2 px-2.5 py-2 rounded-md text-xs font-medium transition-colors ${
             highlightSelectedColor
               ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
               : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1E2530]'
           }`}
         >
-          <Eye className="w-4 h-4 shrink-0" />
-          <span className="hidden xl:inline truncate">Подсветка цвета</span>
+          <span className="flex items-center gap-2 min-w-0">
+            <Eye className="w-4 h-4 shrink-0" />
+            <span className="hidden xl:inline truncate">Подсветка цвета</span>
+          </span>
+          {hotkeys.toggleHighlight && (
+            <span className="hidden xl:inline text-[10px] font-mono opacity-45 shrink-0">
+              {formatHotkey(hotkeys.toggleHighlight)}
+            </span>
+          )}
         </button>
 
         <button
           onClick={onToggleUnderlay}
           disabled={!hasSourceImage}
-          title="Подложка исходного изображения"
-          className={`flex items-center justify-center xl:justify-start gap-2 px-2.5 py-2 rounded-md text-xs font-medium transition-colors disabled:opacity-40 ${
+          title={
+            hotkeys.toggleUnderlay
+              ? `Подложка исходного изображения (${formatHotkey(hotkeys.toggleUnderlay)})`
+              : 'Подложка исходного изображения'
+          }
+          className={`flex items-center justify-center xl:justify-between gap-2 px-2.5 py-2 rounded-md text-xs font-medium transition-colors disabled:opacity-40 ${
             underlayEnabled && hasSourceImage
               ? 'bg-[#0F766E]/12 dark:bg-[#14B8A6]/18 text-[#0F766E] dark:text-[#2DD4BF]'
               : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1E2530]'
           }`}
         >
-          <ImageIcon className="w-4 h-4 shrink-0" />
-          <span className="hidden xl:inline truncate">Подложка</span>
+          <span className="flex items-center gap-2 min-w-0">
+            <ImageIcon className="w-4 h-4 shrink-0" />
+            <span className="hidden xl:inline truncate">Подложка</span>
+          </span>
+          {hotkeys.toggleUnderlay && (
+            <span className="hidden xl:inline text-[10px] font-mono opacity-45 shrink-0">
+              {formatHotkey(hotkeys.toggleUnderlay)}
+            </span>
+          )}
         </button>
 
         {hasSourceImage && (

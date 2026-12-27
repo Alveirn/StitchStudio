@@ -1,9 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Search, X } from 'lucide-react';
+import { RotateCcw, Search, X } from 'lucide-react';
 import { FlossColor, PatternPaletteEntry } from '../types';
 import { TOTAL_SYMBOLS } from '../data/symbols';
 import { SymbolIcon } from './SymbolIcon';
 import { getContrastColor } from '../utils/colorUtils';
+import {
+  DEFAULT_HOTKEYS,
+  HOTKEY_ITEMS,
+  HotkeyActionId,
+  HotkeysMap,
+  eventToHotkey,
+  formatHotkey,
+} from '../utils/hotkeys';
 
 interface SymbolPickerModalProps {
   isOpen: boolean;
@@ -554,6 +562,187 @@ export const AutoBackstitchModal: React.FC<AutoBackstitchModalProps> = ({
             className="px-4 py-1.5 text-xs font-semibold rounded-md bg-[#0F766E] hover:bg-[#0D625B] dark:bg-[#14B8A6] dark:hover:bg-[#0D9488] text-white dark:text-slate-950"
           >
             Сгенерировать
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+interface HotkeysModalProps {
+  isOpen: boolean;
+  hotkeys: HotkeysMap;
+  onChangeHotkeys: (next: HotkeysMap) => void;
+  onClose: () => void;
+}
+
+export const HotkeysModal: React.FC<HotkeysModalProps> = ({
+  isOpen,
+  hotkeys,
+  onChangeHotkeys,
+  onClose,
+}) => {
+  const [capturingId, setCapturingId] = useState<HotkeyActionId | null>(null);
+  const [conflictNote, setConflictNote] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setCapturingId(null);
+      setConflictNote(null);
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!capturingId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (e.key === 'Escape') {
+        setCapturingId(null);
+        return;
+      }
+
+      if (e.key === 'Backspace' || e.key === 'Delete') {
+        onChangeHotkeys({ ...hotkeys, [capturingId]: '' });
+        setConflictNote(null);
+        setCapturingId(null);
+        return;
+      }
+
+      const combo = eventToHotkey(e);
+      if (!combo) return;
+
+      if (combo === 'Ctrl+KeyZ' || combo === 'Ctrl+KeyY' || combo === 'Ctrl+Shift+KeyZ') {
+        setConflictNote('Сочетания Ctrl+Z / Ctrl+Y зарезервированы для отмены и повтора.');
+        return;
+      }
+
+      const next: HotkeysMap = { ...hotkeys };
+      let clearedLabel: string | null = null;
+      for (const item of HOTKEY_ITEMS) {
+        if (item.id !== capturingId && next[item.id] === combo) {
+          next[item.id] = '';
+          clearedLabel = item.label;
+        }
+      }
+      next[capturingId] = combo;
+      onChangeHotkeys(next);
+      setConflictNote(
+        clearedLabel
+          ? `Клавиша ${formatHotkey(combo)} переназначена (снята с «${clearedLabel}»).`
+          : null
+      );
+      setCapturingId(null);
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [capturingId, hotkeys, onChangeHotkeys]);
+
+  if (!isOpen) return null;
+
+  const toolItems = HOTKEY_ITEMS.filter((item) => item.group === 'tools');
+  const viewItems = HOTKEY_ITEMS.filter((item) => item.group === 'view');
+
+  const renderGroup = (title: string, items: typeof HOTKEY_ITEMS) => (
+    <div className="space-y-1.5">
+      <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 px-1">
+        {title}
+      </div>
+      <div className="divide-y divide-[#EBEEF2] dark:divide-[#212731] rounded-lg border border-[#DDE1E6] dark:border-[#262D38] overflow-hidden">
+        {items.map((item) => {
+          const isCapturing = capturingId === item.id;
+          const binding = hotkeys[item.id];
+          return (
+            <div
+              key={item.id}
+              className="flex items-center justify-between gap-3 px-3 py-2 bg-white dark:bg-[#161B22]"
+            >
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-slate-800 dark:text-slate-100 truncate">
+                  {item.label}
+                </div>
+                {item.hint && (
+                  <div className="text-[10.5px] text-slate-400 truncate">{item.hint}</div>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setConflictNote(null);
+                  setCapturingId(isCapturing ? null : item.id);
+                }}
+                className={`min-w-[88px] px-2.5 py-1 rounded-md border text-[11px] font-mono font-semibold text-center transition-colors cursor-pointer shrink-0 ${
+                  isCapturing
+                    ? 'border-[#0F766E] dark:border-[#14B8A6] bg-[#0F766E]/12 dark:bg-[#14B8A6]/18 text-[#0F766E] dark:text-[#2DD4BF]'
+                    : binding
+                      ? 'border-[#DDE1E6] dark:border-[#303946] bg-slate-50 dark:bg-[#0E1116] text-slate-800 dark:text-slate-200 hover:border-teal-500'
+                      : 'border-dashed border-slate-300 dark:border-slate-700 text-slate-400 hover:border-slate-400'
+                }`}
+              >
+                {isCapturing ? 'Нажмите...' : formatHotkey(binding)}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55">
+      <div className="w-full max-w-lg max-h-[86vh] flex flex-col bg-white dark:bg-[#161B22] border border-[#DDE1E6] dark:border-[#262D38] rounded-xl shadow-2xl overflow-hidden">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-[#DDE1E6] dark:border-[#262D38]">
+          <div>
+            <h3 className="text-sm font-bold text-[#181C21] dark:text-[#E6EDF3]">
+              Настройка горячих клавиш
+            </h3>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Кликните по клавише и нажмите новую. Esc — отмена, Backspace — очистить.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 rounded hover:bg-slate-100 dark:hover:bg-[#1E2530]"
+          >
+            <X className="w-4 h-4 text-slate-500" />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          {conflictNote && (
+            <div className="px-3 py-2 rounded-md border border-amber-300/70 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-950/30 text-[11px] text-amber-800 dark:text-amber-300">
+              {conflictNote}
+            </div>
+          )}
+          {renderGroup('Инструменты', toolItems)}
+          {renderGroup('Вид и кисть', viewItems)}
+          <div className="text-[11px] text-slate-400 px-1">
+            Клавиши привязаны к физической позиции и работают в любой раскладке (EN/RU). Отмена/повтор: Ctrl+Z / Ctrl+Y.
+          </div>
+        </div>
+
+        <div className="px-4 py-3 border-t border-[#DDE1E6] dark:border-[#262D38] flex items-center justify-between gap-2 bg-slate-50/60 dark:bg-[#0E1116]/60">
+          <button
+            type="button"
+            onClick={() => {
+              onChangeHotkeys({ ...DEFAULT_HOTKEYS });
+              setConflictNote(null);
+              setCapturingId(null);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-[#DDE1E6] dark:border-[#262D38] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1E2530]"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            Сбросить по умолчанию
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-1.5 text-xs font-semibold rounded-md bg-[#0F766E] hover:bg-[#0D625B] dark:bg-[#14B8A6] dark:hover:bg-[#0D9488] text-white dark:text-slate-950"
+          >
+            Готово
           </button>
         </div>
       </div>

@@ -164,9 +164,16 @@ export const ImageImportModal: React.FC<ImageImportModalProps> = ({
 
   // Clean artistic defaults
   const [mode, setMode] = useState<ConversionMode>('artistic');
+  const MIN_STITCH_SIZE = 20;
+  const MAX_STITCH_SIZE = 300;
   const [width, setWidth] = useState(140);
   const [height, setHeight] = useState(140);
-  const [fabricIdx, setFabricIdx] = useState(1); // Aida 14
+  const [widthInput, setWidthInput] = useState('140');
+  const [heightInput, setHeightInput] = useState('140');
+  const [fabricIdx, setFabricIdx] = useState(() => {
+    const idx = CANVAS_COUNT_OPTIONS.findIndex((opt) => opt.type === 'Aida' && opt.count === 14);
+    return idx >= 0 ? idx : 0;
+  }); // Aida 14
   const [resizeAlgorithm, setResizeAlgorithm] = useState<ResizeAlgorithm>('area-average');
   const [brand, setBrand] = useState<PaletteBrand>(initialBrand);
   const [maxColors, setMaxColors] = useState(24);
@@ -245,8 +252,11 @@ export const ImageImportModal: React.FC<ImageImportModalProps> = ({
         suggestedW ||
         Math.min(160, Math.max(110, img.naturalWidth >= img.naturalHeight ? 150 : 140));
       const aspect = img.naturalWidth / img.naturalHeight;
+      const targetH = Math.max(MIN_STITCH_SIZE, Math.min(MAX_STITCH_SIZE, Math.round(targetW / aspect)));
       setWidth(targetW);
-      setHeight(Math.max(20, Math.min(300, Math.round(targetW / aspect))));
+      setWidthInput(String(targetW));
+      setHeight(targetH);
+      setHeightInput(String(targetH));
       if (suggestedColors) setMaxColors(suggestedColors);
       setPreviewTab('compare');
       setPreviewZoom(1);
@@ -272,26 +282,84 @@ export const ImageImportModal: React.FC<ImageImportModalProps> = ({
     reader.readAsDataURL(file);
   };
 
+  const parseStitchSize = (raw: string): number => {
+    const trimmed = raw.trim();
+    if (!/^\d+$/.test(trimmed)) return NaN;
+    return Number(trimmed);
+  };
+
+  const isValidStitchSize = (num: number): boolean =>
+    Number.isInteger(num) && num >= MIN_STITCH_SIZE && num <= MAX_STITCH_SIZE;
+
+  const widthNum = parseStitchSize(widthInput);
+  const heightNum = parseStitchSize(heightInput);
+  const isWidthValid = isValidStitchSize(widthNum);
+  const isHeightValid = isValidStitchSize(heightNum);
+
   const syncHeightFromCrop = (wVal: number, c: CropRect) => {
     if (!naturalSize.w || !naturalSize.h) return;
     const cropAspect = (naturalSize.w * c.w) / (naturalSize.h * c.h);
-    setHeight(Math.max(20, Math.min(300, Math.round(wVal / cropAspect))));
+    const nextH = Math.max(
+      MIN_STITCH_SIZE,
+      Math.min(MAX_STITCH_SIZE, Math.round(wVal / cropAspect))
+    );
+    setHeight(nextH);
+    setHeightInput(String(nextH));
   };
 
-  const handleWidthChange = (val: number) => {
-    const clamped = Math.max(20, Math.min(300, val));
+  const handleWidthInputChange = (raw: string) => {
+    setWidthInput(raw);
+    const num = parseStitchSize(raw);
+    if (!isValidStitchSize(num)) return;
+    setWidth(num);
+    if (lockAspect && naturalSize.w && naturalSize.h) {
+      syncHeightFromCrop(num, crop);
+    }
+  };
+
+  const handleHeightInputChange = (raw: string) => {
+    setHeightInput(raw);
+    const num = parseStitchSize(raw);
+    if (!isValidStitchSize(num)) return;
+    setHeight(num);
+    if (lockAspect && naturalSize.w && naturalSize.h) {
+      const cropAspect = (naturalSize.w * crop.w) / (naturalSize.h * crop.h);
+      const nextW = Math.max(
+        MIN_STITCH_SIZE,
+        Math.min(MAX_STITCH_SIZE, Math.round(num * cropAspect))
+      );
+      setWidth(nextW);
+      setWidthInput(String(nextW));
+    }
+  };
+
+  const commitWidthInput = () => {
+    const num = parseStitchSize(widthInput);
+    const clamped = Number.isNaN(num)
+      ? width
+      : Math.max(MIN_STITCH_SIZE, Math.min(MAX_STITCH_SIZE, num));
     setWidth(clamped);
+    setWidthInput(String(clamped));
     if (lockAspect && naturalSize.w && naturalSize.h) {
       syncHeightFromCrop(clamped, crop);
     }
   };
 
-  const handleHeightChange = (val: number) => {
-    const clamped = Math.max(20, Math.min(300, val));
+  const commitHeightInput = () => {
+    const num = parseStitchSize(heightInput);
+    const clamped = Number.isNaN(num)
+      ? height
+      : Math.max(MIN_STITCH_SIZE, Math.min(MAX_STITCH_SIZE, num));
     setHeight(clamped);
+    setHeightInput(String(clamped));
     if (lockAspect && naturalSize.w && naturalSize.h) {
       const cropAspect = (naturalSize.w * crop.w) / (naturalSize.h * crop.h);
-      setWidth(Math.max(20, Math.min(300, Math.round(clamped * cropAspect))));
+      const nextW = Math.max(
+        MIN_STITCH_SIZE,
+        Math.min(MAX_STITCH_SIZE, Math.round(clamped * cropAspect))
+      );
+      setWidth(nextW);
+      setWidthInput(String(nextW));
     }
   };
 
@@ -1062,15 +1130,32 @@ export const ImageImportModal: React.FC<ImageImportModalProps> = ({
             {/* Dimensions & Canvas */}
             <div className="pt-2.5 border-t border-[#DDE1E6] dark:border-[#262D38] space-y-2">
               <div className="flex items-end gap-2">
-                <label className="flex-1 text-[11px] text-slate-500 dark:text-slate-400">
+                <label
+                  className={`flex-1 text-[11px] ${
+                    isWidthValid
+                      ? 'text-slate-500 dark:text-slate-400'
+                      : 'text-rose-600 dark:text-rose-400 font-medium'
+                  }`}
+                >
                   Ширина (кр.)
                   <input
                     type="number"
-                    min={20}
-                    max={300}
-                    value={width}
-                    onChange={(e) => handleWidthChange(Number(e.target.value))}
-                    className="mt-1 w-full px-2 py-1 text-xs font-mono rounded-md border border-[#DDE1E6] dark:border-[#262D38] bg-slate-50 dark:bg-[#0E1116] text-slate-900 dark:text-slate-100"
+                    min={MIN_STITCH_SIZE}
+                    max={MAX_STITCH_SIZE}
+                    value={widthInput}
+                    onChange={(e) => handleWidthInputChange(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        commitWidthInput();
+                      }
+                    }}
+                    aria-invalid={!isWidthValid}
+                    className={`mt-1 w-full px-2 py-1 text-xs font-mono rounded-md border bg-slate-50 dark:bg-[#0E1116] outline-none transition-colors ${
+                      isWidthValid
+                        ? 'border-[#DDE1E6] dark:border-[#262D38] text-slate-900 dark:text-slate-100 focus:border-[#0F766E] dark:focus:border-[#14B8A6]'
+                        : 'border-rose-500 dark:border-rose-500 text-rose-700 dark:text-rose-300 bg-rose-50/70 dark:bg-rose-950/25 focus:border-rose-600'
+                    }`}
                   />
                 </label>
                 <button
@@ -1080,18 +1165,40 @@ export const ImageImportModal: React.FC<ImageImportModalProps> = ({
                 >
                   {lockAspect ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
                 </button>
-                <label className="flex-1 text-[11px] text-slate-500 dark:text-slate-400">
+                <label
+                  className={`flex-1 text-[11px] ${
+                    isHeightValid
+                      ? 'text-slate-500 dark:text-slate-400'
+                      : 'text-rose-600 dark:text-rose-400 font-medium'
+                  }`}
+                >
                   Высота (кр.)
                   <input
                     type="number"
-                    min={20}
-                    max={300}
-                    value={height}
-                    onChange={(e) => handleHeightChange(Number(e.target.value))}
-                    className="mt-1 w-full px-2 py-1 text-xs font-mono rounded-md border border-[#DDE1E6] dark:border-[#262D38] bg-slate-50 dark:bg-[#0E1116] text-slate-900 dark:text-slate-100"
+                    min={MIN_STITCH_SIZE}
+                    max={MAX_STITCH_SIZE}
+                    value={heightInput}
+                    onChange={(e) => handleHeightInputChange(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        commitHeightInput();
+                      }
+                    }}
+                    aria-invalid={!isHeightValid}
+                    className={`mt-1 w-full px-2 py-1 text-xs font-mono rounded-md border bg-slate-50 dark:bg-[#0E1116] outline-none transition-colors ${
+                      isHeightValid
+                        ? 'border-[#DDE1E6] dark:border-[#262D38] text-slate-900 dark:text-slate-100 focus:border-[#0F766E] dark:focus:border-[#14B8A6]'
+                        : 'border-rose-500 dark:border-rose-500 text-rose-700 dark:text-rose-300 bg-rose-50/70 dark:bg-rose-950/25 focus:border-rose-600'
+                    }`}
                   />
                 </label>
               </div>
+              {(!isWidthValid || !isHeightValid) && (
+                <p className="text-[10.5px] text-rose-600 dark:text-rose-400 leading-snug">
+                  Допустимый размер: от {MIN_STITCH_SIZE} до {MAX_STITCH_SIZE} кр. Нажмите Enter для автоподгонки.
+                </p>
+              )}
               <div className="flex items-center justify-between gap-2">
                 <select
                   value={fabricIdx}
@@ -1492,7 +1599,7 @@ export const ImageImportModal: React.FC<ImageImportModalProps> = ({
             </button>
             <button
               onClick={handleApplyConvert}
-              disabled={!imageEl || isConverting}
+              disabled={!imageEl || isConverting || !isWidthValid || !isHeightValid}
               className="px-5 py-2 text-xs font-semibold rounded-md bg-[#0F766E] hover:bg-[#0D625B] dark:bg-[#14B8A6] dark:hover:bg-[#0D9488] text-white dark:text-slate-950 disabled:opacity-45 transition-colors"
             >
               {isConverting ? 'Обработка...' : 'Создать схему'}
