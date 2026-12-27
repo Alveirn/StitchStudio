@@ -43,8 +43,8 @@ export function rgbToLab(r: number, g: number, b: number): [number, number, numb
   const y = (lr * 0.2126729 + lg * 0.7151522 + lb * 0.072175) / 1.0;
   const z = (lr * 0.0193339 + lg * 0.119192 + lb * 0.9503041) / 1.08883;
 
-  const eps = 0.008856;
-  const kappa = 903.3;
+  const eps = 216 / 24389; // 0.0088564516...
+  const kappa = 24389 / 27; // 903.29629629...
 
   const f = (t: number) => (t > eps ? Math.cbrt(t) : (kappa * t + 16) / 116);
 
@@ -57,6 +57,46 @@ export function rgbToLab(r: number, g: number, b: number): [number, number, numb
   const bVal = 200 * (fy - fz);
 
   return [L, a, bVal];
+}
+
+/**
+ * Convert CIE L*a*b* (D65) back to sRGB (0..255).
+ */
+export function labToRgb(L: number, a: number, b: number): [number, number, number] {
+  const fy = (L + 16) / 116;
+  const fx = a / 500 + fy;
+  const fz = fy - b / 200;
+
+  const eps = 216 / 24389;
+  const kappa = 24389 / 27;
+
+  const fx3 = fx * fx * fx;
+  const fy3 = fy * fy * fy;
+  const fz3 = fz * fz * fz;
+
+  const xr = fx3 > eps ? fx3 : (116 * fx - 16) / kappa;
+  const yr = L > kappa * eps ? fy3 : L / kappa;
+  const zr = fz3 > eps ? fz3 : (116 * fz - 16) / kappa;
+
+  const X = xr * 0.95047;
+  const Y = yr * 1.0;
+  const Z = zr * 1.08883;
+
+  // XYZ D65 -> Linear sRGB
+  let lr = X * 3.2404542 + Y * -1.5371385 + Z * -0.4985314;
+  let lg = X * -0.969266 + Y * 1.8760108 + Z * 0.041556;
+  let lb = X * 0.0556434 + Y * -0.2040259 + Z * 1.0572252;
+
+  const toSrgb = (v: number) => {
+    const c = Math.max(0, Math.min(1, v));
+    return c > 0.0031308 ? 1.055 * Math.pow(c, 1 / 2.4) - 0.055 : 12.92 * c;
+  };
+
+  return [
+    Math.round(toSrgb(lr) * 255),
+    Math.round(toSrgb(lg) * 255),
+    Math.round(toSrgb(lb) * 255),
+  ];
 }
 
 const RAD2DEG = 180 / Math.PI;

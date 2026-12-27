@@ -265,18 +265,35 @@ interface AutoBackstitchModalProps {
   isOpen: boolean;
   palette: PatternPaletteEntry[];
   defaultColorId: number;
+  hasSourceImage: boolean;
   onClose: () => void;
-  onGenerate: (colorId: number, threshold: number, strands: 1 | 2 | 3, replaceExisting: boolean) => void;
+  onGenerate: (
+    colorId: number,
+    threshold: number,
+    strands: 1 | 2 | 3,
+    replaceExisting: boolean,
+    mode: 'source-vector' | 'grid-contours',
+    minChainLength: number,
+    style: 'dark-lines' | 'long-contours' | 'both',
+    colorMode: 'adaptive' | 'fixed'
+  ) => void;
 }
 
 export const AutoBackstitchModal: React.FC<AutoBackstitchModalProps> = ({
   isOpen,
   palette,
   defaultColorId,
+  hasSourceImage,
   onClose,
   onGenerate,
 }) => {
-  const [threshold, setThreshold] = useState(55);
+  const [mode, setMode] = useState<'source-vector' | 'grid-contours'>(
+    hasSourceImage ? 'source-vector' : 'grid-contours'
+  );
+  const [style, setStyle] = useState<'dark-lines' | 'long-contours' | 'both'>('dark-lines');
+  const [colorMode, setColorMode] = useState<'adaptive' | 'fixed'>('adaptive');
+  const [threshold, setThreshold] = useState(58);
+  const [minChainLength, setMinChainLength] = useState(14);
   const [strands, setStrands] = useState<1 | 2 | 3>(1);
   const [replaceExisting, setReplaceExisting] = useState(true);
   const [colorId, setColorId] = useState(defaultColorId);
@@ -285,17 +302,37 @@ export const AutoBackstitchModal: React.FC<AutoBackstitchModalProps> = ({
     if (isOpen && palette.length > 0) {
       const exists = palette.some((p) => p.id === defaultColorId);
       setColorId(exists ? defaultColorId : palette[0].id);
+      setMode(hasSourceImage ? 'source-vector' : 'grid-contours');
     }
-  }, [isOpen, defaultColorId, palette]);
+  }, [isOpen, defaultColorId, palette, hasSourceImage]);
 
   if (!isOpen) return null;
 
+  const findDarkPreset = () => {
+    const sorted = palette
+      .slice()
+      .sort((a, b) => 0.299 * a.r + 0.587 * a.g + 0.114 * a.b - (0.299 * b.r + 0.587 * b.g + 0.114 * b.b));
+    if (sorted[0]) setColorId(sorted[0].id);
+  };
+
+  const findGoldPreset = () => {
+    const gold = palette.find((p) => p.code === '3821' || p.code === '3820' || p.code === '728' || p.code === '3822');
+    if (gold) {
+      setColorId(gold.id);
+      return;
+    }
+    const warm = palette
+      .slice()
+      .sort((a, b) => (b.r * 1.1 + b.g * 0.9 - b.b) - (a.r * 1.1 + a.g * 0.9 - a.b));
+    if (warm[0]) setColorId(warm[0].id);
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55">
-      <div className="w-full max-w-sm bg-white dark:bg-[#161B22] border border-[#DDE1E6] dark:border-[#262D38] rounded-xl shadow-2xl p-5 space-y-4">
+      <div className="w-full max-w-md bg-white dark:bg-[#161B22] border border-[#DDE1E6] dark:border-[#262D38] rounded-xl shadow-2xl p-5 space-y-4">
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-bold text-[#181C21] dark:text-[#E6EDF3]">
-            Авто-бэкстич по контурам
+            Выделить тонкие линии в бэкстич
           </h3>
           <button onClick={onClose} className="p-1 rounded hover:bg-slate-100 dark:hover:bg-[#1E2530]">
             <X className="w-4 h-4 text-slate-500" />
@@ -303,39 +340,163 @@ export const AutoBackstitchModal: React.FC<AutoBackstitchModalProps> = ({
         </div>
 
         <div className="space-y-3">
-          <label className="block text-xs text-slate-600 dark:text-slate-300">
-            Цвет контура
-            <select
-              value={colorId}
-              onChange={(e) => setColorId(Number(e.target.value))}
-              className="mt-1 w-full px-2.5 py-1.5 text-xs rounded-md border border-[#DDE1E6] dark:border-[#262D38] bg-slate-50 dark:bg-[#0E1116] text-slate-900 dark:text-slate-100"
-            >
-              {palette.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.brand} {p.code} — {p.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          {hasSourceImage && (
+            <>
+              <div className="grid grid-cols-2 gap-1 p-0.5 bg-slate-100 dark:bg-[#0E1116] rounded-md">
+                <button
+                  onClick={() => setMode('source-vector')}
+                  className={`py-1.5 px-2 text-[11px] font-medium rounded ${
+                    mode === 'source-vector'
+                      ? 'bg-white dark:bg-[#1E2530] text-[#0F766E] dark:text-[#14B8A6] shadow-xs'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  По фото (вектор)
+                </button>
+                <button
+                  onClick={() => setMode('grid-contours')}
+                  className={`py-1.5 px-2 text-[11px] font-medium rounded ${
+                    mode === 'grid-contours'
+                      ? 'bg-white dark:bg-[#1E2530] text-[#0F766E] dark:text-[#14B8A6] shadow-xs'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  По клеткам схемы
+                </button>
+              </div>
+
+              {mode === 'source-vector' && (
+                <div>
+                  <div className="text-xs text-slate-600 dark:text-slate-300 mb-1">
+                    Какие линии искать
+                  </div>
+                  <div className="grid grid-cols-3 gap-1 p-0.5 bg-slate-100 dark:bg-[#0E1116] rounded-md">
+                    {(
+                      [
+                        ['dark-lines', 'Ветки и штрихи'],
+                        ['long-contours', 'Длинные края'],
+                        ['both', 'Оба типа'],
+                      ] as const
+                    ).map(([val, label]) => (
+                      <button
+                        key={val}
+                        onClick={() => setStyle(val)}
+                        className={`py-1.5 px-1 text-[10.5px] font-medium rounded ${
+                          style === val
+                            ? 'bg-white dark:bg-[#1E2530] text-[#0F766E] dark:text-[#14B8A6] shadow-xs'
+                            : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-xs text-slate-600 dark:text-slate-300">Цвет нити</span>
+              {mode === 'source-vector' && (
+                <div className="flex items-center gap-1.5 text-[11px]">
+                  <button
+                    onClick={() => setColorMode('adaptive')}
+                    className={
+                      colorMode === 'adaptive'
+                        ? 'font-semibold text-[#0F766E] dark:text-[#2DD4BF]'
+                        : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                    }
+                  >
+                    Авто (по фото)
+                  </button>
+                  <span className="text-slate-300 dark:text-slate-700">·</span>
+                  <button
+                    onClick={() => setColorMode('fixed')}
+                    className={
+                      colorMode === 'fixed'
+                        ? 'font-semibold text-[#0F766E] dark:text-[#2DD4BF]'
+                        : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                    }
+                  >
+                    Один цвет
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {colorMode === 'fixed' || mode === 'grid-contours' ? (
+              <div className="space-y-1.5">
+                <select
+                  value={colorId}
+                  onChange={(e) => setColorId(Number(e.target.value))}
+                  className="w-full px-2.5 py-1.5 text-xs rounded-md border border-[#DDE1E6] dark:border-[#262D38] bg-slate-50 dark:bg-[#0E1116] text-slate-900 dark:text-slate-100"
+                >
+                  {palette.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.brand} {p.code} — {p.name}
+                    </option>
+                  ))}
+                </select>
+                <div className="flex items-center gap-2 text-[11px]">
+                  <button
+                    onClick={findDarkPreset}
+                    className="text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 underline"
+                  >
+                    Тёмный
+                  </button>
+                  <span className="text-slate-300 dark:text-slate-700">·</span>
+                  <button
+                    onClick={findGoldPreset}
+                    className="text-amber-600 dark:text-amber-400 hover:underline"
+                  >
+                    Золотой
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-[#0E1116] border border-[#DDE1E6] dark:border-[#262D38] rounded-md px-2.5 py-1.5">
+                Цвет каждой линии подбирается по исходному фото и ближайшей нити CIEDE2000 (на светлых зонах без жёсткого чёрного).
+              </p>
+            )}
+          </div>
 
           <div>
             <div className="flex justify-between text-xs text-slate-600 dark:text-slate-300 mb-1">
-              <span>Порог контрастности</span>
+              <span>Порог чувствительности</span>
               <span className="font-mono tabular-nums">{threshold}</span>
             </div>
             <input
               type="range"
-              min={15}
-              max={140}
+              min={25}
+              max={130}
               value={threshold}
               onChange={(e) => setThreshold(Number(e.target.value))}
               className="w-full"
             />
             <div className="flex justify-between text-[10px] text-slate-400 mt-0.5">
-              <span>Больше линий</span>
-              <span>Только резкие края</span>
+              <span>Больше деталей</span>
+              <span>Только чёткие линии</span>
             </div>
           </div>
+
+          {mode === 'source-vector' && (
+            <div>
+              <div className="flex justify-between text-xs text-slate-600 dark:text-slate-300 mb-1">
+                <span>Фильтр мелких штрихов (мин. длина)</span>
+                <span className="font-mono tabular-nums">{minChainLength} px</span>
+              </div>
+              <input
+                type="range"
+                min={8}
+                max={36}
+                value={minChainLength}
+                onChange={(e) => setMinChainLength(Number(e.target.value))}
+                className="w-full"
+              />
+            </div>
+          )}
 
           <div>
             <div className="text-xs text-slate-600 dark:text-slate-300 mb-1">
@@ -378,7 +539,16 @@ export const AutoBackstitchModal: React.FC<AutoBackstitchModalProps> = ({
           </button>
           <button
             onClick={() => {
-              onGenerate(colorId, threshold, strands, replaceExisting);
+              onGenerate(
+                colorId,
+                threshold,
+                strands,
+                replaceExisting,
+                mode,
+                minChainLength,
+                style,
+                mode === 'source-vector' ? colorMode : 'fixed'
+              );
               onClose();
             }}
             className="px-4 py-1.5 text-xs font-semibold rounded-md bg-[#0F766E] hover:bg-[#0D625B] dark:bg-[#14B8A6] dark:hover:bg-[#0D9488] text-white dark:text-slate-950"

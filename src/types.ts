@@ -60,9 +60,13 @@ export type ToolType =
 
 export type EraserMode = 'all' | 'stitches' | 'backstitch' | 'knots';
 
+export type BrushShape = 'square' | 'circle';
+
 export type ResizeAlgorithm = 'area-average' | 'nearest';
 
-export type DitherMode = 'none' | 'floyd-steinberg' | 'atkinson';
+export type ConversionMode = 'artistic' | 'classic';
+
+export type DitherMode = 'none' | 'bayer2x2' | 'floyd-steinberg' | 'atkinson';
 
 export interface LayerVisibility {
   grid: boolean;
@@ -84,6 +88,7 @@ export interface ImageAdjustments {
   brightness: number; // -100..100
   contrast: number; // -100..100
   saturation: number; // -100..100
+  gamma: number; // 0.5..2.0 (1.0 = neutral)
   sharpness: number; // 0..100
 }
 
@@ -92,12 +97,15 @@ export interface ConversionSettings {
   height: number;
   fabricCount: number; // 11, 14, 16, 18, 20, 25, 28, 32
   fabricType: 'Aida' | 'Evenweave';
+  mode: ConversionMode;
   resizeAlgorithm: ResizeAlgorithm;
   brand: PaletteBrand;
   maxColors: number; // 2..200
+  dedupeFloss: boolean;
+  bilateralStrength: number; // 0..100 (edge-preserving texture smoothing)
   ditherMode: DitherMode;
   ditherStrength: number; // 0..100
-  confettiStrength: number; // 0..3 (0 = off, 1 = isolated only, 2 = <=1 neighbor, 3 = <=2 neighbors)
+  confettiStrength: number; // 0..5 (max connected component size to absorb)
   adjustments: ImageAdjustments;
   crop: CropRect;
 }

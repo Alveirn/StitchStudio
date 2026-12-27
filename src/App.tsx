@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
+import { Circle, Maximize2, Square, ZoomIn, ZoomOut } from 'lucide-react';
 import {
   BackstitchSegment,
+  BrushShape,
   ConversionSettings,
   EraserMode,
   FlossColor,
@@ -20,6 +21,8 @@ import { deltaE2000, rgbToLab } from './utils/colorUtils';
 import {
   ConversionResult,
   cleanupConfetti,
+  detectSparkleFrenchKnots,
+  extractVectorBackstitchFromSource,
   generateAutoBackstitch,
 } from './utils/converter';
 import { computeProjectStats, getTotalSummary } from './utils/stats';
@@ -35,6 +38,7 @@ import {
 import { TopBar } from './components/TopBar';
 import { LeftToolbar } from './components/LeftToolbar';
 import { RightPalettePanel } from './components/RightPalettePanel';
+import { BottomPaletteBar } from './components/BottomPaletteBar';
 import { PatternCanvas } from './components/PatternCanvas';
 import { DEMO_IMAGES, ImageImportModal } from './components/ImageImportModal';
 import {
@@ -125,6 +129,34 @@ function findDarkestColorId(palette: PatternPaletteEntry[]): number {
   return best.id;
 }
 
+function findBrightWarmColorId(palette: PatternPaletteEntry[]): number {
+  if (palette.length === 0) return 1;
+  const preferred = palette.find((p) =>
+    ['3822', '744', '3823', 'ECRU', '712', '3078'].includes(p.code)
+  );
+  if (preferred) return preferred.id;
+  let best = palette[0];
+  let bestLum = -1;
+  for (const p of palette) {
+    const lum = 0.299 * p.r + 0.587 * p.g + 0.114 * p.b;
+    if (lum > bestLum) {
+      bestLum = lum;
+      best = p;
+    }
+  }
+  return best.id;
+}
+
+function loadImageElement(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Не удалось загрузить изображение'));
+    img.src = src;
+  });
+}
+
 export default function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>(() => loadThemePreference());
   const [project, setProject] = useState<PatternProject>(() => createEmptyProject());
@@ -148,6 +180,18 @@ export default function App() {
   const [halfStitchDir, setHalfStitchDir] = useState<1 | 2>(1);
   const [backstitchStrands, setBackstitchStrands] = useState<1 | 2 | 3>(1);
   const [eraserMode, setEraserMode] = useState<EraserMode>('all');
+  const [brushSize, setBrushSize] = useState(1);
+  const [brushShape, setBrushShape] = useState<BrushShape>('square');
+  const [eraserSize, setEraserSize] = useState(1);
+  const [eraserShape, setEraserShape] = useState<BrushShape>('square');
+  const [bottomPaletteOpen, setBottomPaletteOpen] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('stitchstudio:bottomPaletteOpen');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
   const [highlightSelectedColor, setHighlightSelectedColor] = useState(false);
   const [underlayOpacity, setUnderlayOpacity] = useState(40);
   const [zoom, setZoom] = useState(0.5);
@@ -184,6 +228,14 @@ export default function App() {
     else root.classList.remove('dark');
     saveThemePreference(theme);
   }, [theme]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('stitchstudio:bottomPaletteOpen', bottomPaletteOpen ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+  }, [bottomPaletteOpen]);
 
   // Helper to convert one of the bundled demo images in Web Worker
   const loadDemoIllustration = useCallback(
@@ -269,13 +321,16 @@ export default function App() {
               sourceHeight: eh,
               targetWidth: w,
               targetHeight: h,
+              mode: 'artistic',
               resizeAlgorithm: 'area-average',
-              adjustments: { brightness: 0, contrast: 8, saturation: 10, sharpness: 18 },
+              adjustments: { brightness: 0, contrast: 0, saturation: 0, gamma: 1.0, sharpness: 0 },
               palette: getPaletteByBrand('DMC', []),
               maxColors: demo.recommendedColors,
-              ditherMode: 'floyd-steinberg',
-              ditherStrength: 22,
-              confettiStrength: 1,
+              dedupeFloss: true,
+              bilateralStrength: 55,
+              ditherMode: 'none',
+              ditherStrength: 0,
+              confettiStrength: 2,
             },
           },
           [imageData.data.buffer]
@@ -389,11 +444,19 @@ export default function App() {
         case 'e':
           setActiveTool('eraser');
           break;
+        case '[':
+          if (activeTool === 'eraser') setEraserSize((s) => Math.max(1, s - 1));
+          else setBrushSize((s) => Math.max(1, s - 1));
+          break;
+        case ']':
+          if (activeTool === 'eraser') setEraserSize((s) => Math.min(15, s + 1));
+          else setBrushSize((s) => Math.min(15, s + 1));
+          break;
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [handleUndo, handleRedo]);
+  }, [handleUndo, handleRedo, activeTool]);
 
   // Usage stats & totals
   const stats = useMemo(() => computeProjectStats(project), [project]);
@@ -527,7 +590,9 @@ export default function App() {
     res: ConversionResult,
     settings: ConversionSettings,
     title: string,
-    underlayDataUrl: string
+    underlayDataUrl: string,
+    initialBackstitch: BackstitchSegment[],
+    initialKnots: FrenchKnot[]
   ) => {
     const total = res.width * res.height;
     const nextProject: PatternProject = {
@@ -546,8 +611,8 @@ export default function App() {
       fullStitches: res.fullStitches,
       halfStitches: new Array(total).fill(0),
       halfDirs: new Array(total).fill(0),
-      backstitch: [],
-      knots: [],
+      backstitch: initialBackstitch,
+      knots: initialKnots,
       sourceImageDataUrl: underlayDataUrl,
     };
     setProject(nextProject);
@@ -555,7 +620,12 @@ export default function App() {
     setHistoryPast([]);
     setHistoryFuture([]);
     setFitRequestKey((k) => k + 1);
-    showToast(`Схема «${title}» создана (${res.width}×${res.height}, ${res.palette.length} цв.)`);
+    const extras: string[] = [];
+    if (initialBackstitch.length > 0) extras.push(`бэкстич: ${initialBackstitch.length}`);
+    if (initialKnots.length > 0) extras.push(`узелки: ${initialKnots.length}`);
+    showToast(
+      `Схема «${title}» создана (${res.width}×${res.height}, ${res.palette.length} цв.${extras.length ? ', ' + extras.join(', ') : ''})`
+    );
   };
 
   const handleImportCustomPalette = (file: File) => {
@@ -613,10 +683,10 @@ export default function App() {
       project.fullStitches,
       project.width,
       project.height,
-      1
+      2
     );
     if (replacedCount === 0) {
-      showToast('Одиночных крестиков не найдено');
+      showToast('Мелких групп (≤ 2 кр.) не найдено');
       return;
     }
     pushHistory(project);
@@ -625,24 +695,60 @@ export default function App() {
       fullStitches: result,
       updatedAt: new Date().toISOString(),
     }));
-    showToast(`Очищено одиночных крестиков: ${replacedCount}`);
+    showToast(`Поглощено мелких крестиков конфетти: ${replacedCount}`);
   };
 
-  const handleAutoBackstitch = (
+  const handleAutoBackstitch = async (
     colorId: number,
     threshold: number,
     strands: 1 | 2 | 3,
-    replaceExisting: boolean
+    replaceExisting: boolean,
+    mode: 'source-vector' | 'grid-contours',
+    minChainLength: number,
+    style: 'dark-lines' | 'long-contours' | 'both',
+    colorMode: 'adaptive' | 'fixed'
   ) => {
-    const generated = generateAutoBackstitch(
-      project.fullStitches,
-      project.palette,
-      project.width,
-      project.height,
-      colorId,
-      threshold,
-      strands
-    );
+    let generated: BackstitchSegment[] = [];
+    if (mode === 'source-vector' && project.sourceImageDataUrl) {
+      try {
+        const srcImg = await loadImageElement(project.sourceImageDataUrl);
+        generated = extractVectorBackstitchFromSource(
+          srcImg,
+          project.width,
+          project.height,
+          project.palette,
+          {
+            threshold,
+            minChainLength,
+            strands,
+            style,
+            colorMode,
+            fixedColorId: colorId,
+            maxSegments: 420,
+          }
+        );
+      } catch {
+        generated = generateAutoBackstitch(
+          project.fullStitches,
+          project.palette,
+          project.width,
+          project.height,
+          colorId,
+          threshold,
+          strands
+        );
+      }
+    } else {
+      generated = generateAutoBackstitch(
+        project.fullStitches,
+        project.palette,
+        project.width,
+        project.height,
+        colorId,
+        threshold,
+        strands
+      );
+    }
     pushHistory(project);
     setProject((curr) => ({
       ...curr,
@@ -650,8 +756,69 @@ export default function App() {
       updatedAt: new Date().toISOString(),
     }));
     setLayers((l) => ({ ...l, backstitch: true }));
-    showToast(`Сгенерировано линий бэкстича: ${generated.length}`);
+    showToast(
+      generated.length > 0
+        ? `Сгенерировано чистых линий бэкстича: ${generated.length}`
+        : 'Подходящих длинных линий не найдено — попробуйте снизить порог или мин. длину'
+    );
   };
+
+  const handleDetectSparkleKnots = async () => {
+    if (!project.sourceImageDataUrl) {
+      showToast('Сначала загрузите изображение для анализа бликов');
+      return;
+    }
+    try {
+      const srcImg = await loadImageElement(project.sourceImageDataUrl);
+      const brightId = findBrightWarmColorId(project.palette);
+      const detected = detectSparkleFrenchKnots(
+        srcImg,
+        project.width,
+        project.height,
+        brightId,
+        46,
+        1.6
+      );
+      if (detected.length === 0) {
+        showToast('Мелких светлых точек на тёмном фоне не найдено');
+        return;
+      }
+      pushHistory(project);
+      setProject((curr) => ({
+        ...curr,
+        knots: detected,
+        updatedAt: new Date().toISOString(),
+      }));
+      setLayers((l) => ({ ...l, knots: true }));
+      showToast(`Добавлено французских узелков: ${detected.length}`);
+    } catch {
+      showToast('Не удалось проанализировать точки для узелков');
+    }
+  };
+
+  const handleClearAllBackstitch = useCallback(() => {
+    if (project.backstitch.length === 0) return;
+    const count = project.backstitch.length;
+    pushHistory(project);
+    setProject((curr) => ({
+      ...curr,
+      backstitch: [],
+      updatedAt: new Date().toISOString(),
+    }));
+    showToast(`Удалены все бэкстичи (${count})`);
+  }, [project, pushHistory, showToast]);
+
+  const handleClearAllKnots = useCallback(() => {
+    if (project.knots.length === 0) return;
+    const count = project.knots.length;
+    pushHistory(project);
+    setProject((curr) => ({
+      ...curr,
+      knots: [],
+      updatedAt: new Date().toISOString(),
+    }));
+    showToast(`Удалены все точки (${count})`);
+  }, [project, pushHistory, showToast]);
 
   const handleMergeColors = (sourceId: number, targetId: number) => {
     setProject((curr) => {
@@ -832,7 +999,8 @@ export default function App() {
         onRedo={handleRedo}
         onOpenImport={() => setImportOpen(true)}
         onLoadDemo={() => {
-          const nextDemo = project.title === DEMO_IMAGES[0].title ? 1 : 0;
+          const curIdx = DEMO_IMAGES.findIndex((d) => d.title === project.title);
+          const nextDemo = curIdx >= 0 ? (curIdx + 1) % DEMO_IMAGES.length : 0;
           loadDemoIllustration(nextDemo);
         }}
         onExportOXS={() => {
@@ -886,6 +1054,14 @@ export default function App() {
           onBackstitchStrandsChange={setBackstitchStrands}
           eraserMode={eraserMode}
           onEraserModeChange={setEraserMode}
+          brushSize={brushSize}
+          onBrushSizeChange={setBrushSize}
+          brushShape={brushShape}
+          onBrushShapeChange={setBrushShape}
+          eraserSize={eraserSize}
+          onEraserSizeChange={setEraserSize}
+          eraserShape={eraserShape}
+          onEraserShapeChange={setEraserShape}
           highlightSelectedColor={highlightSelectedColor}
           onToggleHighlight={() => setHighlightSelectedColor((h) => !h)}
           underlayEnabled={layers.underlay}
@@ -893,7 +1069,12 @@ export default function App() {
           underlayOpacity={underlayOpacity}
           onUnderlayOpacityChange={setUnderlayOpacity}
           hasSourceImage={Boolean(project.sourceImageDataUrl)}
+          backstitchCount={project.backstitch.length}
+          knotsCount={project.knots.length}
           onOpenAutoBackstitch={() => setAutoBsOpen(true)}
+          onDetectSparkleKnots={handleDetectSparkleKnots}
+          onClearAllBackstitch={handleClearAllBackstitch}
+          onClearAllKnots={handleClearAllKnots}
           onCleanupConfetti={handleCleanupConfettiAction}
         />
 
@@ -908,6 +1089,10 @@ export default function App() {
             halfStitchDir={halfStitchDir}
             backstitchStrands={backstitchStrands}
             eraserMode={eraserMode}
+            brushSize={brushSize}
+            brushShape={brushShape}
+            eraserSize={eraserSize}
+            eraserShape={eraserShape}
             highlightSelectedColor={highlightSelectedColor}
             underlayOpacity={underlayOpacity}
             theme={theme}
@@ -925,6 +1110,46 @@ export default function App() {
             onToast={showToast}
           />
 
+          {/* Compact brush controls for narrow screens where LeftToolbar hides inline options */}
+          {(activeTool === 'full' ||
+            activeTool === 'half' ||
+            (activeTool === 'eraser' && (eraserMode === 'all' || eraserMode === 'stitches'))) && (
+            <div className="xl:hidden absolute top-2.5 left-1/2 -translate-x-1/2 z-10 flex items-center gap-2 px-2.5 py-1 rounded-lg bg-white/95 dark:bg-[#161B22]/95 border border-[#DDE1E6] dark:border-[#262D38] shadow-md text-[11px]">
+              <button
+                type="button"
+                onClick={() =>
+                  activeTool === 'eraser'
+                    ? setEraserShape((s) => (s === 'square' ? 'circle' : 'square'))
+                    : setBrushShape((s) => (s === 'square' ? 'circle' : 'square'))
+                }
+                title="Форма кисти"
+                className="p-1 rounded hover:bg-slate-100 dark:hover:bg-[#1E2530] text-[#0F766E] dark:text-[#2DD4BF]"
+              >
+                {(activeTool === 'eraser' ? eraserShape : brushShape) === 'square' ? (
+                  <Square className="w-3.5 h-3.5" />
+                ) : (
+                  <Circle className="w-3.5 h-3.5" />
+                )}
+              </button>
+              <input
+                type="range"
+                min={1}
+                max={15}
+                value={activeTool === 'eraser' ? eraserSize : brushSize}
+                onChange={(e) =>
+                  activeTool === 'eraser'
+                    ? setEraserSize(Number(e.target.value))
+                    : setBrushSize(Number(e.target.value))
+                }
+                className="w-20"
+                aria-label="Размер кисти"
+              />
+              <span className="font-mono font-semibold tabular-nums text-slate-700 dark:text-slate-200 w-9 text-right">
+                {activeTool === 'eraser' ? `${eraserSize}×${eraserSize}` : `${brushSize}×${brushSize}`}
+              </span>
+            </div>
+          )}
+
           {isLoadingDemo && (
             <div className="absolute inset-0 bg-black/35 backdrop-blur-[2px] flex items-center justify-center z-20">
               <div className="px-5 py-3 rounded-lg bg-white dark:bg-[#161B22] border border-[#DDE1E6] dark:border-[#262D38] shadow-xl text-xs font-medium text-slate-700 dark:text-slate-200">
@@ -932,6 +1157,15 @@ export default function App() {
               </div>
             </div>
           )}
+
+          {/* Collapsible Bottom Chromatic Palette Bar (color squares only) */}
+          <BottomPaletteBar
+            palette={project.palette}
+            selectedColorId={selectedColorId}
+            onSelectColor={setSelectedColorId}
+            isOpen={bottomPaletteOpen}
+            onToggleOpen={() => setBottomPaletteOpen((v) => !v)}
+          />
 
           {/* Clean Factual Studio Bottom Bar */}
           <footer className="h-8 shrink-0 flex items-center justify-between gap-3 px-3 bg-white dark:bg-[#161B22] border-t border-[#DDE1E6] dark:border-[#262D38] text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-400">
@@ -1099,6 +1333,7 @@ export default function App() {
         isOpen={autoBsOpen}
         palette={project.palette}
         defaultColorId={darkestColorId}
+        hasSourceImage={Boolean(project.sourceImageDataUrl)}
         onClose={() => setAutoBsOpen(false)}
         onGenerate={handleAutoBackstitch}
       />

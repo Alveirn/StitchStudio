@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BackstitchSegment,
+  BrushShape,
   EraserMode,
   LayerVisibility,
   PatternPaletteEntry,
@@ -20,6 +21,10 @@ interface PatternCanvasProps {
   halfStitchDir: 1 | 2; // 1 = '/', 2 = '\'
   backstitchStrands: 1 | 2 | 3;
   eraserMode: EraserMode;
+  brushSize: number;
+  brushShape: BrushShape;
+  eraserSize: number;
+  eraserShape: BrushShape;
   highlightSelectedColor: boolean;
   underlayOpacity: number; // 0..100
   theme: 'light' | 'dark';
@@ -61,6 +66,38 @@ function distPointToSegment(
   return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
 }
 
+function getBrushOffsets(size: number, shape: BrushShape): [number, number][] {
+  const s = Math.max(1, Math.min(15, Math.round(size)));
+  if (s === 1) return [[0, 0]];
+  const start = -Math.floor((s - 1) / 2);
+  const end = start + s - 1;
+  const offsets: [number, number][] = [];
+
+  if (shape === 'square') {
+    for (let dy = start; dy <= end; dy++) {
+      for (let dx = start; dx <= end; dx++) {
+        offsets.push([dx, dy]);
+      }
+    }
+    return offsets;
+  }
+
+  // Pixel-art friendly circle mask for every integer size 2..15
+  const cx = (start + end) / 2;
+  const cy = (start + end) / 2;
+  const r = s === 3 ? 1.25 : s / 2 - 0.05;
+  const rSq = r * r;
+  for (let dy = start; dy <= end; dy++) {
+    for (let dx = start; dx <= end; dx++) {
+      const distSq = (dx - cx) * (dx - cx) + (dy - cy) * (dy - cy);
+      if (distSq <= rSq) {
+        offsets.push([dx, dy]);
+      }
+    }
+  }
+  return offsets;
+}
+
 export const PatternCanvas: React.FC<PatternCanvasProps> = ({
   project,
   viewMode,
@@ -70,6 +107,10 @@ export const PatternCanvas: React.FC<PatternCanvasProps> = ({
   halfStitchDir,
   backstitchStrands,
   eraserMode,
+  brushSize,
+  brushShape,
+  eraserSize,
+  eraserShape,
   highlightSelectedColor,
   underlayOpacity,
   theme,
@@ -95,9 +136,11 @@ export const PatternCanvas: React.FC<PatternCanvasProps> = ({
   const [isDrawing, setIsDrawing] = useState(false);
   const [bsStart, setBsStart] = useState<{ x: number; y: number } | null>(null);
   const [hoverSnap, setHoverSnap] = useState<{ x: number; y: number } | null>(null);
+  const [hoverCell, setHoverCell] = useState<{ x: number; y: number } | null>(null);
   const [underlayImg, setUnderlayImg] = useState<HTMLImageElement | null>(null);
 
   const panDragRef = useRef<{ startX: number; startY: number; origPanX: number; origPanY: number } | null>(null);
+  const lastPaintCellRef = useRef<{ x: number; y: number } | null>(null);
   const draftRef = useRef<{
     full: number[];
     half: number[];
@@ -499,14 +542,14 @@ export const PatternCanvas: React.FC<PatternCanvasProps> = ({
         const sx2 = pan.x + seg.x2 * cellPx;
         const sy2 = pan.y + seg.y2 * cellPx;
 
-        // Subtle crisp outline halo on dark/busy cells for readability
-        const lw = Math.max(1.2, cellPx * 0.085 * seg.strands);
-        if (viewMode === 'color-symbols' || viewMode === 'stitches') {
+        // Crisp stroke width; subtle halo only in symbol overlay mode for legibility
+        const lw = Math.max(1.0, cellPx * 0.08 * seg.strands);
+        if (viewMode === 'color-symbols') {
           ctx.strokeStyle =
             getContrastColor(entry.r, entry.g, entry.b) === '#FFFFFF'
               ? 'rgba(255,255,255,0.45)'
               : 'rgba(0,0,0,0.28)';
-          ctx.lineWidth = lw + 1.2;
+          ctx.lineWidth = lw + 1.0;
           ctx.beginPath();
           ctx.moveTo(sx1, sy1);
           ctx.lineTo(sx2, sy2);
@@ -577,6 +620,72 @@ export const PatternCanvas: React.FC<PatternCanvasProps> = ({
       }
     }
 
+    // 7b. LIVE BRUSH / ERASER FOOTPRINT PREVIEW
+    const showBrushPreview =
+      hoverCell &&
+      !isPanning &&
+      !isSpaceDown &&
+      (activeTool === 'full' ||
+        activeTool === 'half' ||
+        (activeTool === 'eraser' && (eraserMode === 'all' || eraserMode === 'stitches')));
+
+    if (showBrushPreview && hoverCell) {
+      const isEraser = activeTool === 'eraser';
+      const activeSize = isEraser ? eraserSize : brushSize;
+      const activeShape = isEraser ? eraserShape : brushShape;
+      const offsets = getBrushOffsets(activeSize, activeShape);
+      const offsetSet = new Set(offsets.map(([dx, dy]) => `${dx},${dy}`));
+      const entry = colorMap.get(selectedColorId);
+
+      ctx.save();
+      for (const [dx, dy] of offsets) {
+        const cx = hoverCell.x + dx;
+        const cy = hoverCell.y + dy;
+        if (cx < 0 || cy < 0 || cx >= project.width || cy >= project.height) continue;
+        const px = pan.x + cx * cellPx;
+        const py = pan.y + cy * cellPx;
+        if (isEraser) {
+          ctx.fillStyle = 'rgba(225, 29, 72, 0.20)';
+        } else {
+          ctx.fillStyle = entry ? entry.hex : '#0F766E';
+          ctx.globalAlpha = 0.42;
+        }
+        ctx.fillRect(px, py, Math.ceil(cellPx), Math.ceil(cellPx));
+        ctx.globalAlpha = 1;
+      }
+
+      // Crisp outer contour around the brush footprint only (no messy inner cell grid)
+      ctx.strokeStyle = isEraser ? '#E11D48' : theme === 'dark' ? '#2DD4BF' : '#0F766E';
+      ctx.lineWidth = Math.max(1.25, Math.min(2.2, cellPx * 0.08));
+      if (isEraser) ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      for (const [dx, dy] of offsets) {
+        const cx = hoverCell.x + dx;
+        const cy = hoverCell.y + dy;
+        if (cx < 0 || cy < 0 || cx >= project.width || cy >= project.height) continue;
+        const px = pan.x + cx * cellPx;
+        const py = pan.y + cy * cellPx;
+        if (!offsetSet.has(`${dx},${dy - 1}`)) {
+          ctx.moveTo(px, py);
+          ctx.lineTo(px + cellPx, py);
+        }
+        if (!offsetSet.has(`${dx},${dy + 1}`)) {
+          ctx.moveTo(px, py + cellPx);
+          ctx.lineTo(px + cellPx, py + cellPx);
+        }
+        if (!offsetSet.has(`${dx - 1},${dy}`)) {
+          ctx.moveTo(px, py);
+          ctx.lineTo(px, py + cellPx);
+        }
+        if (!offsetSet.has(`${dx + 1},${dy}`)) {
+          ctx.moveTo(px + cellPx, py);
+          ctx.lineTo(px + cellPx, py + cellPx);
+        }
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // Outer frame border
     ctx.strokeStyle = theme === 'dark' ? '#475569' : '#64748B';
     ctx.lineWidth = 1.5;
@@ -592,11 +701,19 @@ export const PatternCanvas: React.FC<PatternCanvasProps> = ({
     activeTool,
     selectedColorId,
     backstitchStrands,
+    eraserMode,
+    brushSize,
+    brushShape,
+    eraserSize,
+    eraserShape,
     highlightSelectedColor,
     underlayImg,
     underlayOpacity,
     bsStart,
     hoverSnap,
+    hoverCell,
+    isPanning,
+    isSpaceDown,
   ]);
 
   // Apply flood fill (iterative BFS — safe on 300x300)
@@ -639,9 +756,8 @@ export const PatternCanvas: React.FC<PatternCanvasProps> = ({
     onUpdateStitches(nextFull, project.halfStitches, project.halfDirs, true);
   };
 
-  // Paint single cell into draftRef (used during brush drag for zero lag)
-  const paintCell = (x: number, y: number) => {
-    if (x < 0 || y < 0 || x >= project.width || y >= project.height) return;
+  // Paint brush footprint (square/circle of configurable size) into draftRef
+  const paintCell = (centerX: number, centerY: number) => {
     if (!draftRef.current) {
       draftRef.current = {
         full: project.fullStitches.slice(),
@@ -650,26 +766,62 @@ export const PatternCanvas: React.FC<PatternCanvasProps> = ({
         dirty: false,
       };
     }
-    const idx = y * project.width + x;
     const d = draftRef.current;
+    const isEraser = activeTool === 'eraser';
+    const offsets = getBrushOffsets(
+      isEraser ? eraserSize : brushSize,
+      isEraser ? eraserShape : brushShape
+    );
 
-    if (activeTool === 'full') {
-      if (d.full[idx] !== selectedColorId) {
-        d.full[idx] = selectedColorId;
-        d.dirty = true;
+    for (const [dx, dy] of offsets) {
+      const x = centerX + dx;
+      const y = centerY + dy;
+      if (x < 0 || y < 0 || x >= project.width || y >= project.height) continue;
+      const idx = y * project.width + x;
+
+      if (activeTool === 'full') {
+        if (d.full[idx] !== selectedColorId) {
+          d.full[idx] = selectedColorId;
+          d.dirty = true;
+        }
+      } else if (activeTool === 'half') {
+        if (d.half[idx] !== selectedColorId || d.halfDirs[idx] !== halfStitchDir) {
+          d.half[idx] = selectedColorId;
+          d.halfDirs[idx] = halfStitchDir;
+          d.dirty = true;
+        }
+      } else if (isEraser && (eraserMode === 'all' || eraserMode === 'stitches')) {
+        if (d.full[idx] !== 0 || d.half[idx] !== 0) {
+          d.full[idx] = 0;
+          d.half[idx] = 0;
+          d.halfDirs[idx] = 0;
+          d.dirty = true;
+        }
       }
-    } else if (activeTool === 'half') {
-      if (d.half[idx] !== selectedColorId || d.halfDirs[idx] !== halfStitchDir) {
-        d.half[idx] = selectedColorId;
-        d.halfDirs[idx] = halfStitchDir;
-        d.dirty = true;
+    }
+  };
+
+  // Bresenham line interpolation so fast brush strokes stay continuous
+  const paintLine = (x0: number, y0: number, x1: number, y1: number) => {
+    let cx = x0;
+    let cy = y0;
+    const dx = Math.abs(x1 - x0);
+    const dy = Math.abs(y1 - y0);
+    const sx = x0 < x1 ? 1 : -1;
+    const sy = y0 < y1 ? 1 : -1;
+    let err = dx - dy;
+
+    while (true) {
+      paintCell(cx, cy);
+      if (cx === x1 && cy === y1) break;
+      const e2 = 2 * err;
+      if (e2 > -dy) {
+        err -= dy;
+        cx += sx;
       }
-    } else if (activeTool === 'eraser' && (eraserMode === 'all' || eraserMode === 'stitches')) {
-      if (d.full[idx] !== 0 || d.half[idx] !== 0) {
-        d.full[idx] = 0;
-        d.half[idx] = 0;
-        d.halfDirs[idx] = 0;
-        d.dirty = true;
+      if (e2 < dx) {
+        err += dx;
+        cy += sy;
       }
     }
   };
@@ -816,12 +968,13 @@ export const PatternCanvas: React.FC<PatternCanvasProps> = ({
       return;
     }
 
-    if (activeTool === 'eraser' && eraserMode === 'all') {
+    if (activeTool === 'eraser' && eraserMode === 'all' && eraserSize === 1) {
       if (eraseNearestVector(gx, gy)) return;
     }
 
     // Continuous brush tools (full / half / eraser stitches)
     setIsDrawing(true);
+    lastPaintCellRef.current = { x: ix, y: iy };
     paintCell(ix, iy);
     if (draftRef.current?.dirty) {
       onUpdateStitches(
@@ -848,8 +1001,10 @@ export const PatternCanvas: React.FC<PatternCanvasProps> = ({
     const iy = Math.floor(gy);
     if (ix >= 0 && iy >= 0 && ix < project.width && iy < project.height) {
       onHoverCoord({ x: ix + 1, y: iy + 1 });
+      setHoverCell((prev) => (prev && prev.x === ix && prev.y === iy ? prev : { x: ix, y: iy }));
     } else {
       onHoverCoord(null);
+      if (hoverCell) setHoverCell(null);
     }
 
     if (activeTool === 'backstitch' || activeTool === 'knot') {
@@ -862,7 +1017,10 @@ export const PatternCanvas: React.FC<PatternCanvasProps> = ({
     }
 
     if (isDrawing) {
-      paintCell(ix, iy);
+      const prev = lastPaintCellRef.current;
+      if (prev) paintLine(prev.x, prev.y, ix, iy);
+      else paintCell(ix, iy);
+      lastPaintCellRef.current = { x: ix, y: iy };
       if (draftRef.current?.dirty) {
         onUpdateStitches(
           draftRef.current.full.slice(),
@@ -881,6 +1039,7 @@ export const PatternCanvas: React.FC<PatternCanvasProps> = ({
     }
     if (isDrawing) {
       setIsDrawing(false);
+      lastPaintCellRef.current = null;
       if (draftRef.current && draftRef.current.dirty) {
         const d = draftRef.current;
         draftRef.current = null;
@@ -915,6 +1074,7 @@ export const PatternCanvas: React.FC<PatternCanvasProps> = ({
         onPointerLeave={() => {
           onHoverCoord(null);
           setHoverSnap(null);
+          setHoverCell(null);
           if (isDrawing) handlePointerUp();
         }}
       />

@@ -15,7 +15,7 @@ import {
   PaletteBrand,
   PatternPaletteEntry,
 } from '../types';
-import { getBrandDisplayName } from '../data/palettes';
+import { getBrandCount, getBrandDisplayName } from '../data/palettes';
 import { getContrastColor } from '../utils/colorUtils';
 import { SymbolIcon } from './SymbolIcon';
 
@@ -126,20 +126,32 @@ export const RightPalettePanel: React.FC<RightPalettePanelProps> = ({
         </div>
 
         {/* Brand converter select */}
-        <select
-          value={brand}
-          onChange={(e) => onChangeBrandConvert(e.target.value as PaletteBrand)}
-          aria-label="Бренд палитры"
-          className="w-full px-2.5 py-1.5 text-xs font-medium rounded-md border border-[#DDE1E6] dark:border-[#262D38] bg-slate-50 dark:bg-[#0E1116] text-slate-800 dark:text-slate-100 outline-none focus:border-teal-600 dark:focus:border-teal-400"
-        >
-          <option value="DMC">{getBrandDisplayName('DMC')} (пересчитать по CIEDE2000)</option>
-          <option value="Anchor">{getBrandDisplayName('Anchor')}</option>
-          <option value="Gamma">{getBrandDisplayName('Gamma')}</option>
-          <option value="Madeira">{getBrandDisplayName('Madeira')}</option>
-          {customPaletteCount > 0 && (
-            <option value="Custom">Своя палитра ({customPaletteCount} цв.)</option>
-          )}
-        </select>
+        <div className="space-y-1">
+          <select
+            value={brand}
+            onChange={(e) => onChangeBrandConvert(e.target.value as PaletteBrand)}
+            aria-label="Бренд палитры"
+            className="w-full px-2.5 py-1.5 text-xs font-medium rounded-md border border-[#DDE1E6] dark:border-[#262D38] bg-slate-50 dark:bg-[#0E1116] text-slate-800 dark:text-slate-100 outline-none focus:border-teal-600 dark:focus:border-teal-400"
+          >
+            <option value="DMC">{getBrandDisplayName('DMC')} ({getBrandCount('DMC')} цв.)</option>
+            <option value="Anchor">{getBrandDisplayName('Anchor')} ({getBrandCount('Anchor')} цв.)</option>
+            <option value="Gamma">{getBrandDisplayName('Gamma')} ({getBrandCount('Gamma')} цв.)</option>
+            <option value="Madeira">{getBrandDisplayName('Madeira')} ({getBrandCount('Madeira')} цв.)</option>
+            {customPaletteCount > 0 && (
+              <option value="Custom">Своя палитра ({customPaletteCount} цв.)</option>
+            )}
+          </select>
+          {(() => {
+            const dbCount = brand === 'Custom' ? customPaletteCount : getBrandCount(brand);
+            const incomplete = dbCount < 200;
+            return (
+              <div className={`text-[10.5px] leading-snug ${incomplete ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400'}`}>
+                В базе {brand === 'Custom' ? 'своей палитры' : brand}: <span className="font-mono font-semibold tabular-nums">{dbCount}</span> цв.
+                {incomplete && ' · неполная база, оттенки могут округляться сильнее.'}
+              </div>
+            );
+          })()}
+        </div>
 
         {/* Search & Tab */}
         <div className="flex items-center gap-1.5">
